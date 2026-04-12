@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.Python
+.venv/
+venv/
+.env
+*.egg-info/
+.DS_Store
+.idea/
+.vscode/
+
+# Generated artifacts
+outputs/cache/
+outputs/faiss.index
+outputs/corpus_meta.json
+outputs/evaluation.json
+
+# Legacy / tooling
+node_modules/
+/build/
+coverage/

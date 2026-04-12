@@ -1,0 +1,12 @@
+[
+  {
+    "query": "What is RAG used for?",
+    "reference_answer": "RAG grounds a language model on external passages retrieved for the user query.",
+    "relevant_chunk_ids": ["0"]
+  },
+  {
+    "query": "What is FAISS used for?",
+    "reference_answer": "FAISS supports efficient similarity search over dense vectors.",
+    "relevant_chunk_ids": ["1"]
+  }
+]

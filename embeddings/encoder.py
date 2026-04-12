@@ -1,0 +1,96 @@
+"""Sentence-transformer encoder with batching and optional disk cache."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class EmbeddingEncoder:
+    def __init__(
+        self,
+        model_name: str,
+        cache_dir: Path | str | None = None,
+        enable_cache: bool = True,
+        batch_size: int = 32,
+    ) -> None:
+        self.model_name = model_name
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.enable_cache = enable_cache and self.cache_dir is not None
+        self.batch_size = batch_size
+        self._model: SentenceTransformer | None = None
+
+    def _get_model(self) -> SentenceTransformer:
+        if self._model is None:
+            self._model = SentenceTransformer(self.model_name)
+        return self._model
+
+    def _cache_path(self, h: str) -> Path:
+        assert self.cache_dir is not None
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        return self.cache_dir / f"{h}.npy"
+
+    def encode(
+        self,
+        texts: Sequence[str],
+        *,
+        normalize: bool = True,
+        show_progress: bool = False,
+    ) -> np.ndarray:
+        """Encode texts in batches; merge per-text cache hits with fresh encodes."""
+        texts_list = list(texts)
+        if not texts_list:
+            return np.zeros((0, 0), dtype=np.float32)
+
+        model = self._get_model()
+        dim = model.get_sentence_embedding_dimension()
+        out = np.zeros((len(texts_list), dim), dtype=np.float32)
+        pending_idx: list[int] = []
+        pending_texts: list[str] = []
+
+        for i, t in enumerate(texts_list):
+            h = _text_hash(t)
+            hit = False
+            if self.enable_cache and self.cache_dir is not None:
+                cp = self._cache_path(h)
+                if cp.is_file():
+                    vec = np.load(cp)
+                    out[i] = vec.astype(np.float32)
+                    hit = True
+            if not hit:
+                pending_idx.append(i)
+                pending_texts.append(t)
+
+        if pending_texts:
+            encoded = model.encode(
+                pending_texts,
+                batch_size=self.batch_size,
+                convert_to_numpy=True,
+                normalize_embeddings=normalize,
+                show_progress_bar=show_progress,
+            )
+            encoded = np.asarray(encoded, dtype=np.float32)
+            for j, row_idx in enumerate(pending_idx):
+                vec = encoded[j]
+                if not normalize:
+                    n = np.linalg.norm(vec)
+                    if n > 0:
+                        vec = vec / n
+                out[row_idx] = vec
+                if self.enable_cache and self.cache_dir is not None:
+                    h = _text_hash(pending_texts[j])
+                    np.save(self._cache_path(h), vec.astype(np.float32))
+
+        if normalize:
+            norms = np.linalg.norm(out, axis=1, keepdims=True)
+            norms = np.where(norms > 0, norms, 1.0)
+            out = out / norms
+        return out

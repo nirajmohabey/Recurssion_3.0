@@ -1,70 +1,163 @@
-# Getting Started with Create React App
+# Content Intelligence RAG Platform
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+## 1. Executive summary
 
-## Available Scripts
+This repository is a **config-driven, retrieval-augmented generation (RAG) service** for text corpora. It ingests documents with a required `text` field, embeds them with a sentence-transformer model, indexes vectors in **FAISS** (inner product on L2-normalized vectors, equivalent to cosine similarity), and answers queries with an **instruction-tuned encoder–decoder** (default **Flan-T5-small**). A **FastAPI** layer exposes **health**, **metrics**, **summarize**, **dense search**, and **instrumented RAG** endpoints. **Offline evaluation** compares no-context vs RAG answers (**ROUGE-L**), reports **retrieval quality** (**recall@k**, **MRR** when gold chunk IDs are provided), and surfaces **answer analysis** (length, compression, overlap, **context utilization**).
 
-In the project directory, you can run:
+## 2. Problem
 
-### `npm start`
+Teams need a **reproducible baseline** for: (1) semantic search over a document store, (2) extractive-style grounding via retrieved chunks, and (3) short **generative** answers conditioned on those chunks—without tying the implementation to notebooks, mock UIs, or hard-coded paths. This project encodes paths and hyperparameters in **YAML**, keeps artifacts under `outputs/`, and separates **data loading**, **embedding**, **retrieval**, **generation**, and **API** concerns.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+## 3. System architecture
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+| Layer | Role |
+|--------|------|
+| `configs/` | `default.yaml` + loader that resolves all paths relative to the project root |
+| `pipeline/` | Corpus I/O (`data_loader.py`), cleaning/chunking (`preprocess.py`), FAISS build/persist (`indexing.py`), stack wiring (`stack.py`) |
+| `embeddings/` | `SentenceTransformer` batch encoding, L2-normalized vectors, optional disk cache under `outputs/cache/emb/` |
+| `retrieval/` | `FaissVectorStore` (`IndexFlatIP`), `RetrievalService` (timed query → top-k hits) |
+| `generation/` | `Summarizer` (seq2seq), `RAGPipeline` (instrumented retrieve → prompt → generate) |
+| `evaluation/` | ROUGE-L, recall@k / MRR, answer analysis, JSON report writer |
+| `api/` | FastAPI app (`main.py`), request telemetry (`telemetry.py`) |
+| `tests/` | Pytest coverage for loader, embeddings, retrieval, generation, metrics, analysis |
+| `data/` | Sample CSV corpus and eval JSON (with optional `relevant_chunk_ids` for retrieval metrics) |
+| `outputs/` | FAISS index, corpus metadata JSON, embedding cache, `evaluation.json` |
 
-### `npm test`
+On API startup (or when running evaluation), the stack **loads an existing index** if `outputs/faiss.index` and `outputs/corpus_meta.json` exist. If files are missing or **corrupt**, it **rebuilds** the index from the configured corpus and persists fresh artifacts.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+## 4. Retrieval-augmented generation
 
-### `npm run build`
+1. **Embed** the query with the same encoder used for the corpus.  
+2. **Search** FAISS for top-k normalized vectors (higher inner product = closer in cosine terms).  
+3. **Prompt** the generator with concatenated chunk excerpts and an instruction to answer **only** from context (with an explicit fallback sentence if context is insufficient).  
+4. Return the **answer**, **retrieved chunks** (with **per-chunk explainability**), **similarity scores**, **phase timings**, and aggregate **explainability** metadata.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+If retrieval returns no passages, the pipeline uses a **no-retrieval** prompt (documented in the API explainability fields).
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## 5. Evaluation
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+`evaluation/runner.py` loads `data/eval_sample.json`. Each item should include:
 
-### `npm run eject`
+- `query`, `reference_answer`  
+- Optional `relevant_chunk_ids`: list of `chunk_id` strings that are **relevant** for that query (for **recall@k** and **MRR**).
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+The runner:
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+- Generates **no-context** and **RAG** answers.  
+- Computes **ROUGE-L F1** vs the reference for both.  
+- Aggregates **mean inner-product score** over retrieved hits.  
+- Writes **`retrieval_quality`** (mean recall@k for k ∈ {1, 3, 5, config `top_k`}, mean MRR) when gold IDs exist.  
+- Writes **`answer_analysis`**: per-item paths (`no_context` / `rag`) with lengths, compression ratios, query–answer token Jaccard, and **context utilization** (token overlap proxy); plus **aggregate** means and explicit **definitions**.
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+Results: **`outputs/evaluation.json`** (path overridable in config).
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+```bash
+python -m evaluation.runner
+```
 
-## Learn More
+### Evaluation strategy
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+- **ROUGE-L** is used as a **cheap, reproducible** lexical overlap signal between a reference string and the model output. It correlates weakly with factual correctness and does **not** measure faithfulness to retrieved passages.  
+- **recall@k** and **MRR** require **manual** `relevant_chunk_ids` aligned to your corpus. They measure **retrieval ranking quality under your labels**, not end-user satisfaction.  
+- **Context utilization** (token overlap between retrieved text and the answer) is a **heuristic**: a high score does not prove the model reasoned correctly; a low score may still be valid if the answer paraphrases heavily.  
+- Offline JSON eval sets are **small and static**; they are useful for regression checks, not for production quality gates without expansion and human review.
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+## 6. API
 
-### Code Splitting
+**Run** (from repository root):
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+```bash
+uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
 
-### Analyzing the Bundle Size
+Host and port default from `configs/default.yaml` but uvicorn CLI overrides the port if specified.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+Example requests after the server is listening (single-line `curl`):
 
-### Making a Progressive Web App
+```bash
+curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8000/metrics
+curl -s -X POST http://127.0.0.1:8000/summarize -H "Content-Type: application/json" -d '{"text":"The Eiffel Tower opened in 1889 in Paris."}'
+curl -s -X POST http://127.0.0.1:8000/search -H "Content-Type: application/json" -d '{"query":"FAISS vectors","top_k":3}'
+curl -s -X POST http://127.0.0.1:8000/rag -H "Content-Type: application/json" -d '{"query":"What does this system expose over HTTP?","top_k":4}'
+```
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
+PowerShell:
 
-### Advanced Configuration
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/metrics
+Invoke-RestMethod http://127.0.0.1:8000/summarize -Method Post -ContentType "application/json" -Body '{"text":"Short text about Paris."}'
+```
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/health` | Liveness |
+| GET | `/metrics` | Uptime, RAG request count, **average** embedding / retrieval / generation / total latency (ms), **approx. QPS** since process start, last RAG timings |
+| POST | `/summarize` | Body: `{"text": "..."}` → `{"summary": "..."}` |
+| POST | `/search` | Body: `{"query": "...", "top_k": 5}` → ranked chunks |
+| POST | `/rag` | Body: `{"query": "...", "top_k": 5}` → see below |
 
-### Deployment
+**`/rag` response** (shape):
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
+- `answer` — model output (or a **safe fallback** string if decoding is empty).  
+- `retrieved_chunks` — list of `{ chunk_id, text, similarity_score, rank, selection_reason }`.  
+- `similarity_scores` — same scores in rank order (convenience for plotting).  
+- `top_similarity_score` — max score among retrieved chunks (0 if none).  
+- `explainability` — `why_these_chunks`, `top_similarity_score`, `retrieval_method`, `caveat` (similarity ≠ correctness).  
+- `processing_time_ms`, `embedding_time_ms`, `retrieval_time_ms`, `generation_time_ms` — wall-time breakdown for the request.
 
-### `npm run build` fails to minify
+**Validation:** Whitespace-only `query` or `text` returns **422** with a clear validation message.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+## 7. Performance
+
+- **Batch embedding** via `SentenceTransformer.encode` with configurable `batch_size` / `encode_batch_size`.  
+- **Disk cache** of per-text embedding vectors under `outputs/cache/emb/`, keyed by SHA-256 of UTF-8 text.  
+- **FAISS `IndexFlatIP`** on normalized vectors: exact search; complexity scales linearly with corpus size.  
+- **`/metrics`** exposes **rolling averages** of RAG phase latencies and **approximate QPS** (`rag_requests / uptime`) for a single process; multi-worker deployments should aggregate externally.
+
+## 8. System design decisions
+
+| Decision | Rationale | Tradeoff |
+|----------|-----------|----------|
+| **`all-MiniLM-L6-v2`** | Strong speed/size vs quality for English semantic search; widely used baseline; 384-d vectors keep memory predictable. | Worse than larger encoders on nuanced or multilingual queries; domain shift hurts without fine-tuning. |
+| **FAISS `IndexFlatIP` + L2-normalized vectors** | Simple, deterministic, **exact** top-k; inner product equals cosine similarity on unit vectors; easy to persist and reload. | **O(n)** per query vs ANN (IVF/HNSW); RAM grows linearly with corpus; not ideal for very large indexes. |
+| **Flan-T5–small** | Instruction-tuned seq2seq; runs on CPU for demos; clear “prompt → answer” contract. | Short context window; small models **hallucinate** more than frontier LLMs; not a chat model. |
+| **RAG over prompt stuffing** | Minimal moving parts: no reranker, no hybrid sparse+dense in v1—easier to reason about failures. | Retrieval errors propagate; no cross-encoder rerank; keyword misses possible. |
+| **Telemetry in-process** | Zero extra infrastructure; good for portfolio clarity and debugging. | Not a replacement for **OpenTelemetry**, log aggregation, or dashboards in real production. |
+
+## 9. Limitations
+
+- **Hallucination risk:** The generator can **ignore or misinterpret** retrieved text; similarity scores and ROUGE do **not** certify factual correctness.  
+- **Retrieval dependency:** Wrong or empty retrieval **caps** answer quality; there is no fallback web search or structured KB.  
+- **Dataset / eval limitations:** Sample corpus and eval JSON are **tiny**; metrics are **point estimates**, not confidence intervals; `relevant_chunk_ids` are **subjective** labels.  
+- **Exact flat index** — latency and memory scale linearly with corpus size; no approximate ANN tuning yet.  
+- **No** auth, rate limiting, or multi-tenant isolation on the API.  
+- **No** streaming responses or async generation in the API layer.  
+- **English-centric** defaults; multilingual behavior not evaluated.  
+- **Seq2seq** context limits; long retrieved context is **truncated** by tokenizer limits and a character budget in `RAGPipeline`.  
+- **Single-process metrics** (`/metrics`) are **not** consistent across multiple Uvicorn workers without external aggregation.
+
+---
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate   # Windows
+pip install -r requirements.txt
+```
+
+Point `configs/default.yaml` → `data.input_path` at your CSV/JSON/TXT corpus (must include a `text` field / column).
+
+## Tests
+
+```bash
+pytest
+```
+
+First run downloads `sentence-transformers/all-MiniLM-L6-v2` and `google/flan-t5-small`.
+
+## Repository layout (rename)
+
+The canonical project name is **Content_Intelligence_RAG_Platform**. If your checkout folder still uses a legacy name, rename the directory locally to match your org’s convention; all paths inside the app are resolved from the config loader’s project root, not from the folder name.

@@ -1,0 +1,5 @@
+text,source
+"Retrieval-augmented generation (RAG) grounds a language model on external passages retrieved for the user query.","docs"
+"FAISS supports efficient similarity search over dense vectors using inner product on L2-normalized embeddings.","docs"
+"Flan-T5 is an instruction-tuned encoder-decoder model suitable for summarization and short-form QA.","docs"
+"The Content Intelligence RAG Platform exposes HTTP APIs for search, summarization, and grounded answering.","docs"
