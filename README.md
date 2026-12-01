@@ -1,8 +1,8 @@
-# Content Intelligence RAG Platform
+# Document search and question answering
 
 ## 1. Executive summary
 
-This repository is a **config-driven, retrieval-augmented generation (RAG) service** for text corpora. It ingests documents with a required `text` field, embeds them with a sentence-transformer model, indexes vectors in **FAISS** (inner product on L2-normalized vectors, equivalent to cosine similarity), and answers queries with an **instruction-tuned encoder–decoder** (default **Flan-T5-small**). A **FastAPI** layer exposes **health**, **metrics**, **summarize**, **dense search**, and **instrumented RAG** endpoints. **Offline evaluation** compares no-context vs RAG answers (**ROUGE-L**), reports **retrieval quality** (**recall@k**, **MRR** when gold chunk IDs are provided), and surfaces **answer analysis** (length, compression, overlap, **context utilization**).
+Index a text collection in FAISS, retrieve passages, and answer questions with Flan-T5-small by default. The evaluation compares answers with and without retrieved passages.
 
 ## 2. Problem
 
