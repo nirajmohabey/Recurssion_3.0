@@ -67,10 +67,14 @@ python -m evaluation.runner
 **Run** (from repository root):
 
 ```bash
-uvicorn api.main:app --host 0.0.0.0 --port 8000
+uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
 Host and port default from `configs/default.yaml` but uvicorn CLI overrides the port if specified.
+
+Each worker serves one configured corpus. Set `RAG_CORPUS_TOKEN` to a private random bearer token of at least 32 characters before startup. A separate `RAG_CITATIONS_TOKEN` can grant access to answers, IDs and scores without exposing raw passages. Issue either token only to people authorized for that corpus. Use separate deployments and distinct tokens for different corpora. Unconfigured credentials grant no access. Keep the server on loopback or behind a trusted TLS proxy.
+
+Search and RAG omit passage text by default. Only full-access callers can set `"include_text": true`. Summarization remains available for submitted text. Requests are limited to 32 KiB. Queries allow 1,024 characters, 2,048 bytes and up to 256 model tokens. Summaries allow 8,192 characters, 16 KiB and 512 model tokens including the template. Each worker admits one inference at a time, up to 12 per client address and 60 total per minute. A 30-second deadline signals cancellation. The slot stays occupied until native work returns.
 
 Example requests after the server is listening (single-line `curl`):
 
@@ -78,8 +82,8 @@ Example requests after the server is listening (single-line `curl`):
 curl -s http://127.0.0.1:8000/health
 curl -s http://127.0.0.1:8000/metrics
 curl -s -X POST http://127.0.0.1:8000/summarize -H "Content-Type: application/json" -d '{"text":"The Eiffel Tower opened in 1889 in Paris."}'
-curl -s -X POST http://127.0.0.1:8000/search -H "Content-Type: application/json" -d '{"query":"FAISS vectors","top_k":3}'
-curl -s -X POST http://127.0.0.1:8000/rag -H "Content-Type: application/json" -d '{"query":"What does this system expose over HTTP?","top_k":4}'
+curl -s -X POST http://127.0.0.1:8000/search -H "Authorization: Bearer $RAG_CORPUS_TOKEN" -H "Content-Type: application/json" -d '{"query":"FAISS vectors","top_k":3}'
+curl -s -X POST http://127.0.0.1:8000/rag -H "Authorization: Bearer $RAG_CORPUS_TOKEN" -H "Content-Type: application/json" -d '{"query":"What does this system expose over HTTP?","top_k":4}'
 ```
 
 PowerShell:
@@ -112,7 +116,7 @@ Invoke-RestMethod http://127.0.0.1:8000/summarize -Method Post -ContentType "app
 ## 7. Performance
 
 - **Batch embedding** via `SentenceTransformer.encode` with configurable `batch_size` / `encode_batch_size`.  
-- **Disk cache** of per-text embedding vectors under `outputs/cache/emb/`, keyed by SHA-256 of UTF-8 text.  
+- **Disk cache** of corpus embeddings only. Online query vectors remain in memory. Corpus vectors are stored under `outputs/cache/emb/`, keyed by SHA-256 of UTF-8 text.
 - **FAISS `IndexFlatIP`** on normalized vectors: exact search; complexity scales linearly with corpus size.  
 - **`/metrics`** exposes **rolling averages** of RAG phase latencies and **approximate QPS** (`rag_requests / uptime`) for a single process; multi-worker deployments should aggregate externally.
 

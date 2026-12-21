@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from .deadline import check_cancelled
 from .summarizer import Summarizer
 from retrieval.service import RetrievalHit, RetrievalService
 
@@ -69,10 +70,12 @@ class RAGPipeline:
             return RAGResult(answer="", used_context=[], scores=[], chunk_ids=[]), timings
 
         t_all = time.perf_counter()
+        check_cancelled()
         hits, emb_ms, retr_ms = self._retriever.retrieve_top_k_timed(q, k=k)
         timings["embedding_time_ms"] = emb_ms
         timings["retrieval_time_ms"] = retr_ms
 
+        check_cancelled()
         t_gen = time.perf_counter()
         if not hits:
             prompt = (
