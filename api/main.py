@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from typing import Any
+import re
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from api.limits import BoundedBody, InferenceBudget, require_corpus
 from pydantic import BaseModel, Field, field_validator
 
 from api.telemetry import metrics_snapshot, record_rag_timings
@@ -28,19 +30,29 @@ STATE = RuntimeState()
 
 
 def _init_system() -> None:
+    global STATE
     cfg = load_config()
     stack = build_stack(cfg, show_index_progress=True)
-    STATE.config = stack["config"]
-    STATE.encoder = stack["encoder"]
-    STATE.retriever = stack["retriever"]
-    STATE.summarizer = stack["summarizer"]
-    STATE.rag = stack["rag"]
+    stack["encoder"].load()
+    stack["summarizer"].load()
+    ready = RuntimeState()
+    ready.config = stack["config"]
+    ready.encoder = stack["encoder"]
+    ready.retriever = stack["retriever"]
+    ready.summarizer = stack["summarizer"]
+    ready.rag = stack["rag"]
+    STATE = ready
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global STATE
     _init_system()
-    yield
+    app.state.budget = InferenceBudget()
+    try:
+        yield
+    finally:
+        STATE = RuntimeState()
 
 
 app = FastAPI(
@@ -50,16 +62,23 @@ app = FastAPI(
 )
 
 
+app.add_middleware(BoundedBody)
+
+
+def _bounded(value: str, byte_limit: int, token_limit: int) -> str:
+    stripped = value.strip()
+    if not stripped or len(value.encode()) > byte_limit or len(re.findall(r"\w+|[^\s\w]", stripped)) > token_limit:
+        raise ValueError("Text is empty or exceeds the input budget")
+    return stripped
+
+
 class SummarizeRequest(BaseModel):
-    text: str = Field(..., min_length=1, description="Document text to summarize")
+    text: str = Field(..., min_length=1, max_length=8192, description="Document text to summarize")
 
     @field_validator("text")
     @classmethod
     def nonblank(cls, v: str) -> str:
-        s = v.strip()
-        if not s:
-            raise ValueError("text must not be empty or whitespace-only")
-        return s
+        return _bounded(v, 16384, 512)
 
 
 class SummarizeResponse(BaseModel):
@@ -67,21 +86,19 @@ class SummarizeResponse(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1)
+    include_text: bool = False
+    query: str = Field(..., min_length=1, max_length=1024)
     top_k: int | None = Field(None, ge=1, le=50)
 
     @field_validator("query")
     @classmethod
     def nonblank(cls, v: str) -> str:
-        s = v.strip()
-        if not s:
-            raise ValueError("query must not be empty or whitespace-only")
-        return s
+        return _bounded(v, 2048, 256)
 
 
 class SearchHit(BaseModel):
     chunk_id: str
-    text: str
+    text: str | None = None
     score: float
 
 
@@ -89,22 +106,13 @@ class SearchResponse(BaseModel):
     results: list[SearchHit]
 
 
-class RAGRequest(BaseModel):
-    query: str = Field(..., min_length=1)
-    top_k: int | None = Field(None, ge=1, le=50)
-
-    @field_validator("query")
-    @classmethod
-    def nonblank(cls, v: str) -> str:
-        s = v.strip()
-        if not s:
-            raise ValueError("query must not be empty or whitespace-only")
-        return s
+class RAGRequest(SearchRequest):
+    pass
 
 
 class RetrievedChunkOut(BaseModel):
     chunk_id: str
-    text: str
+    text: str | None = None
     similarity_score: float
     rank: int
     selection_reason: str
@@ -124,6 +132,8 @@ class RAGResponse(BaseModel):
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    if STATE.rag is None:
+        raise HTTPException(503, "Models not ready")
     return {"status": "ok", "service": "content-intelligence-rag"}
 
 
@@ -134,10 +144,15 @@ def metrics() -> dict[str, Any]:
 
 
 @app.post("/summarize", response_model=SummarizeResponse)
-def summarize(req: SummarizeRequest) -> SummarizeResponse:
+async def summarize(req: SummarizeRequest, request: Request) -> SummarizeResponse:
     if STATE.summarizer is None:
         raise HTTPException(503, "Model not loaded")
-    s = STATE.summarizer.summarize(req.text)
+    def generate():
+        if not STATE.summarizer.accepts("summarize: " + req.text):
+            raise HTTPException(422, "Too many model tokens")
+        return STATE.summarizer.summarize(req.text)
+
+    s = await request.app.state.budget.run(request, generate)
     if not s.strip():
         raise HTTPException(
             400,
@@ -146,18 +161,24 @@ def summarize(req: SummarizeRequest) -> SummarizeResponse:
     return SummarizeResponse(summary=s)
 
 
-@app.post("/search", response_model=SearchResponse)
-def search(req: SearchRequest) -> SearchResponse:
+@app.post("/search", response_model=SearchResponse, response_model_exclude_none=True)
+async def search(req: SearchRequest, request: Request) -> SearchResponse:
+    require_corpus(request, req.include_text)
     if STATE.retriever is None:
         raise HTTPException(503, "Retriever not loaded")
     k = req.top_k if req.top_k is not None else STATE.retriever.top_k
-    hits = STATE.retriever.retrieve_top_k(req.query, k=k)
+    def retrieve():
+        if not STATE.encoder.accepts_query(req.query):
+            raise HTTPException(422, "Too many query tokens")
+        return STATE.retriever.retrieve_top_k(req.query, k=k)
+
+    hits = await request.app.state.budget.run(request, retrieve)
     return SearchResponse(
-        results=[SearchHit(chunk_id=h.chunk_id, text=h.text, score=h.score) for h in hits]
+        results=[SearchHit(chunk_id=h.chunk_id, text=h.text if req.include_text else None, score=h.score) for h in hits]
     )
 
 
-def _build_rag_response(res: RAGResult, timings: dict[str, float]) -> RAGResponse:
+def _build_rag_response(res: RAGResult, timings: dict[str, float], include_text=False) -> RAGResponse:
     scores = list(res.scores)
     top_sim = max(scores) if scores else 0.0
     chunks: list[RetrievedChunkOut] = []
@@ -168,7 +189,7 @@ def _build_rag_response(res: RAGResult, timings: dict[str, float]) -> RAGRespons
         chunks.append(
             RetrievedChunkOut(
                 chunk_id=cid,
-                text=txt,
+                text=txt if include_text else None,
                 similarity_score=float(sc),
                 rank=rank,
                 selection_reason=(
@@ -213,15 +234,21 @@ def _build_rag_response(res: RAGResult, timings: dict[str, float]) -> RAGRespons
     )
 
 
-@app.post("/rag", response_model=RAGResponse)
-def rag(req: RAGRequest) -> RAGResponse:
+@app.post("/rag", response_model=RAGResponse, response_model_exclude_none=True)
+async def rag(req: RAGRequest, request: Request) -> RAGResponse:
+    require_corpus(request, req.include_text)
     if STATE.rag is None:
         raise HTTPException(503, "RAG pipeline not loaded")
-    res, timings = STATE.rag.run_instrumented(req.query, k=req.top_k)
+    def answer():
+        if not STATE.encoder.accepts_query(req.query) or not STATE.summarizer.accepts(req.query):
+            raise HTTPException(422, "Too many query tokens")
+        return STATE.rag.run_instrumented(req.query, k=req.top_k)
+
+    res, timings = await request.app.state.budget.run(request, answer)
     record_rag_timings(
         total_ms=timings["total_time_ms"],
         embedding_ms=timings["embedding_time_ms"],
         retrieval_ms=timings["retrieval_time_ms"],
         generation_ms=timings["generation_time_ms"],
     )
-    return _build_rag_response(res, timings)
+    return _build_rag_response(res, timings, req.include_text)

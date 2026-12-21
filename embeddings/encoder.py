@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from threading import Lock
 from typing import Sequence
 
 import numpy as np
@@ -26,12 +27,27 @@ class EmbeddingEncoder:
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.enable_cache = enable_cache and self.cache_dir is not None
         self.batch_size = batch_size
+        self._load_lock = Lock()
         self._model: SentenceTransformer | None = None
 
     def _get_model(self) -> SentenceTransformer:
-        if self._model is None:
-            self._model = SentenceTransformer(self.model_name)
-        return self._model
+        with self._load_lock:
+            if self._model is None:
+                self._model = SentenceTransformer(self.model_name)
+            return self._model
+
+    def load(self) -> None:
+        self._get_model()
+
+    def accepts_query(self, text: str) -> bool:
+        model = self._get_model()
+        return len(model.tokenizer.encode(text, truncation=False)) <= min(model.max_seq_length, 256)
+
+    def encode_query(self, query: str) -> np.ndarray:
+        """Only corpus ingestion uses the persistent cache or hashes text."""
+        return np.asarray(self._get_model().encode(
+            [query], convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False,
+        ), dtype=np.float32)
 
     def _cache_path(self, h: str) -> Path:
         assert self.cache_dir is not None

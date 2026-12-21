@@ -54,7 +54,7 @@ class RetrievalService:
         """
         k = k if k is not None else self._top_k
         t0 = time.perf_counter()
-        q_emb = self._encoder.encode([query], normalize=True)
+        q_emb = self._encoder.encode_query(query)
         t1 = time.perf_counter()
         scores, indices = self._store.search(q_emb, k)
         row_scores = scores[0]
