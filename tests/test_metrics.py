@@ -4,7 +4,9 @@ from evaluation.metrics import mean_reciprocal_rank, recall_at_k
 def test_recall_at_k_hit() -> None:
     rel = {"a", "b"}
     retrieved = ["x", "a", "y"]
-    assert recall_at_k(rel, retrieved, k=2) == 1.0
+    assert recall_at_k(rel, retrieved, k=2) == 0.5
+    assert recall_at_k(rel, ['a', 'a', 'b'], k=2) == 0.5
+    assert recall_at_k(rel, ['a', 'a', 'b'], k=3) == 1.0
     assert recall_at_k(rel, retrieved, k=1) == 0.0
 
 

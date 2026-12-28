@@ -23,16 +23,13 @@ def retrieval_mean_score(scores: list[float]) -> float:
 
 
 def recall_at_k(relevant_ids: set[str], retrieved_ids: list[str], k: int) -> float:
-    """
-    Binary recall@k: 1.0 if at least one gold-relevant chunk appears in the first k
-    retrieved IDs, else 0.0. Relevant IDs are matched by string equality to chunk_id.
-    """
+    """Fraction of all distinct relevant IDs found in the first k results."""
     if k <= 0:
         return 0.0
     if not relevant_ids:
         return 0.0
     top = retrieved_ids[:k]
-    return 1.0 if relevant_ids.intersection(top) else 0.0
+    return len(relevant_ids.intersection(top)) / len(relevant_ids)
 
 
 def mean_reciprocal_rank(relevant_ids: set[str], retrieved_ids: list[str]) -> float:

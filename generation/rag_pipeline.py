@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from retrieval.service import RetrievalHit, RetrievalService
 
 from .deadline import check_cancelled
 from .summarizer import Summarizer
-from retrieval.service import RetrievalHit, RetrievalService
+
+_NO_ANSWER = "I cannot find that in the provided context."
 
 
 @dataclass
 class RAGResult:
+    """Prompt excerpts, IDs and scores align. Full retrieval ranks are kept separately."""
+
     answer: str
     used_context: list[str]
     scores: list[float]
     chunk_ids: list[str] = field(default_factory=list)
+    retrieved_hits: list[RetrievalHit] = field(default_factory=list)
+    completed_from_excerpt: bool = False
 
 
 class RAGPipeline:
@@ -30,22 +38,52 @@ class RAGPipeline:
         self._max_context_chars = max_context_chars
 
     def _build_prompt(self, query: str, hits: list[RetrievalHit]) -> str:
-        parts: list[str] = []
-        budget = self._max_context_chars
-        for i, h in enumerate(hits, start=1):
-            block = f"Passage {i} (id={h.chunk_id}): {h.text}"
-            if len(block) > budget:
-                block = block[:budget]
-            parts.append(block)
-            budget -= len(block)
-            if budget <= 0:
+        prompt, _ = self._prepare_prompt(query, hits)
+        return prompt
+
+    def _prepare_prompt(
+        self, query: str, hits: list[RetrievalHit]
+    ) -> tuple[str, list[RetrievalHit]]:
+        prefix = "Use only the following context. Answer the question by copying the most relevant sentence.\n\nContext:\n"
+        suffix = f"\n\nQuestion: {query}\nAnswer:"
+        accepts = getattr(self._gen, "accepts", None)
+        context = ""
+        used: list[RetrievalHit] = []
+        for hit in hits:
+            check_cancelled()
+            if not hit.text.strip():
+                continue
+            separator = "\n" if used else ""
+            header = f"{separator}Passage {len(used) + 1} (id={hit.chunk_id}): "
+            remaining = self._max_context_chars - len(context) - len(header)
+            if remaining <= 0:
                 break
-        context = "\n".join(parts)
-        return (
-            "Answer the question using only the context. If the answer is not in the context, "
-            'say "I cannot find that in the provided context."\n\n'
-            f"Context:\n{context}\n\nQuestion: {query}\nAnswer:"
-        )
+            excerpt = hit.text[:remaining]
+            # The tokenizer sees instructions and the question as well as the context.
+            # Keep a fitting prefix of the last passage rather than losing the question.
+            start = prefix + context + header
+            if accepts and not accepts(start + excerpt + suffix):
+                lo, hi = 0, len(excerpt)
+                while hi - lo > 1:
+                    check_cancelled()
+                    mid = (lo + hi) // 2
+                    if accepts(start + excerpt[:mid] + suffix):
+                        lo = mid
+                    else:
+                        hi = mid
+                excerpt = excerpt[:lo]
+            if not excerpt.strip():
+                break
+            context += header + excerpt
+            used.append(replace(hit, text=excerpt))
+            if len(excerpt) < len(hit.text):
+                break
+        if used:
+            return prefix + context + suffix, used
+        fallback = "Answer the question. No document context is available." + suffix
+        if accepts and not accepts(fallback):
+            return "", []
+        return fallback, []
 
     def run(self, query: str, k: int | None = None) -> RAGResult:
         res, _ = self.run_instrumented(query, k=k)
@@ -77,22 +115,29 @@ class RAGPipeline:
 
         check_cancelled()
         t_gen = time.perf_counter()
-        if not hits:
-            prompt = (
-                "Answer the question. No document context is available.\n\n"
-                f"Question: {q}\nAnswer:"
-            )
-            ans = self._gen.generate_from_prompt(prompt)
-            res = RAGResult(answer=ans, used_context=[], scores=[], chunk_ids=[])
-        else:
-            prompt = self._build_prompt(q, hits)
-            ans = self._gen.generate_from_prompt(prompt)
-            res = RAGResult(
-                answer=ans,
-                used_context=[h.text for h in hits],
-                scores=[h.score for h in hits],
-                chunk_ids=[h.chunk_id for h in hits],
-            )
+        prompt, used = self._prepare_prompt(q, hits)
+        check_cancelled()
+        answer = self._gen.generate_from_prompt(prompt) if prompt else _NO_ANSWER
+        # A copied opening fragment can omit the predicate. Complete it only
+        # from a unique, complete sentence visible in this prompt.
+        completed = False
+        if answer and answer[-1] not in ".!?" and len(answer.split()) <= 4:
+            sentences = {
+                re.split(r"(?<=[.!?])\s+", h.text.strip(), maxsplit=1)[0]
+                for h in used if h.text.startswith(answer + " ")
+            }
+            if len(sentences) == 1:
+                sentence = sentences.pop()
+                if sentence.endswith((".", "!", "?")):
+                    answer, completed = sentence, True
+        res = RAGResult(
+            answer=answer,
+            completed_from_excerpt=completed,
+            used_context=[h.text for h in used],
+            scores=[h.score for h in used],
+            chunk_ids=[h.chunk_id for h in used],
+            retrieved_hits=hits,
+        )
         timings["generation_time_ms"] = (time.perf_counter() - t_gen) * 1000.0
         timings["total_time_ms"] = (time.perf_counter() - t_all) * 1000.0
         return res, timings

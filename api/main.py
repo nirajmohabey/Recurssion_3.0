@@ -203,9 +203,11 @@ def _build_rag_response(res: RAGResult, timings: dict[str, float], include_text=
 
     explainability: dict[str, Any] = {
         "why_these_chunks": (
-            "Passages are ranked solely by embedding similarity to the query; the generator does "
-            "not rerank. There is no keyword or BM25 stage in this baseline."
+            "Only excerpts included in the prompt are shown, ordered by dense retrieval score."
         ),
+        "retrieved_count": len(res.retrieved_hits),
+        "prompt_excerpt_count": len(chunks),
+        "completed_from_excerpt": res.completed_from_excerpt,
         "top_similarity_score": top_sim,
         "retrieval_method": "dense_faiss_indexflatip_normalized",
         "caveat": (

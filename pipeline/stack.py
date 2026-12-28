@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,7 @@ from generation.summarizer import Summarizer
 from retrieval.service import RetrievalService
 
 from .data_loader import load_corpus
-from .indexing import build_faiss_index, load_persisted_index, persist_index, records_to_chunks
+from .indexing import build_faiss_index, index_signature, load_persisted_index, persist_index, records_to_chunks
 from .preprocess import preprocess_records
 
 
@@ -31,6 +30,7 @@ def build_stack(cfg: dict[str, Any], *, show_index_progress: bool = False) -> di
     perf = cfg.get("performance") or {}
     encoder = EmbeddingEncoder(
         emb["model_name"],
+        revision=emb.get("revision"),
         cache_dir=emb.get("cache_dir_resolved"),
         enable_cache=perf.get("enable_cache", True),
         batch_size=perf.get("encode_batch_size", emb.get("batch_size", 32)),
@@ -40,15 +40,15 @@ def build_stack(cfg: dict[str, Any], *, show_index_progress: bool = False) -> di
     index_path = Path(ret["faiss_index_path_resolved"])
     meta_path = Path(ret["corpus_meta_path_resolved"])
 
-    if index_path.is_file() and meta_path.is_file():
-        try:
-            store, texts, ids = load_persisted_index(index_path, meta_path)
-        except (ValueError, OSError, json.JSONDecodeError, KeyError, RuntimeError):
-            store = build_faiss_index(texts, ids, encoder, show_progress=show_index_progress)
-            persist_index(store, texts, ids, index_path, meta_path)
-    else:
+    identity = encoder.identity()
+    signature = index_signature(texts, ids, pp, identity)
+    try:
+        store = load_persisted_index(index_path, meta_path, signature)
+        if store.ntotal != len(texts) or store.dim != identity["dimension"]:
+            raise ValueError("Unexpected index shape")
+    except (ValueError, OSError, RuntimeError):
         store = build_faiss_index(texts, ids, encoder, show_progress=show_index_progress)
-        persist_index(store, texts, ids, index_path, meta_path)
+        persist_index(store, signature, index_path, meta_path)
 
     retriever = RetrievalService(
         store,

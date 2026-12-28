@@ -23,16 +23,16 @@ Teams need a **reproducible baseline** for: (1) semantic search over a document 
 | `data/` | Sample CSV corpus and eval JSON (with optional `relevant_chunk_ids` for retrieval metrics) |
 | `outputs/` | FAISS index, corpus metadata JSON, embedding cache, `evaluation.json` |
 
-On API startup (or when running evaluation), the stack **loads an existing index** if `outputs/faiss.index` and `outputs/corpus_meta.json` exist. If files are missing or **corrupt**, it **rebuilds** the index from the configured corpus and persists fresh artifacts.
+Startup checks the ordered chunk IDs and text, preprocessing options, encoder identity and FAISS file checksum before reusing an index. Old metadata and damaged or mismatched pairs are rebuilt from the current corpus. The default encoder uses a pinned model revision. Update the revision when changing the model. If you manage mutable local model files, change the model path when replacing weights.
 
 ## 4. Retrieval-augmented generation
 
 1. **Embed** the query with the same encoder used for the corpus.  
 2. **Search** FAISS for top-k normalized vectors (higher inner product = closer in cosine terms).  
-3. **Prompt** the generator with concatenated chunk excerpts and an instruction to answer **only** from context (with an explicit fallback sentence if context is insufficient).  
+3. **Prompt** the generator to copy a relevant sentence from the supplied excerpts. If the model returns only the opening words of a single complete sentence, the pipeline can supply the rest from that visible excerpt. The API and evaluation report flag this as `completed_from_excerpt`.
 4. Return the **answer**, **retrieved chunks** (with **per-chunk explainability**), **similarity scores**, **phase timings**, and aggregate **explainability** metadata.
 
-If retrieval returns no passages, the pipeline uses a **no-retrieval** prompt (documented in the API explainability fields).
+The `/rag` response lists only excerpts actually included in the prompt. Use `/search` for the complete retrieval list. Evaluation uses `retrieved_chunk_ids` for ranking metrics and `citations` for prompt attribution. With no usable context, generation uses a fallback prompt with no citations. If that prompt is also too long the pipeline abstains.
 
 ## 5. Evaluation
 
@@ -46,7 +46,7 @@ The runner:
 - Generates **no-context** and **RAG** answers.  
 - Computes **ROUGE-L F1** vs the reference for both.  
 - Aggregates **mean inner-product score** over retrieved hits.  
-- Writes **`retrieval_quality`** (mean recall@k for k ∈ {1, 3, 5, config `top_k`}, mean MRR) when gold IDs exist.  
+- Reports recall at 1, 3, 5 and the configured search depth up to that depth. Each query’s recall is the fraction of distinct relevant IDs retrieved. MRR uses the first relevant rank.
 - Writes **`answer_analysis`**: per-item paths (`no_context` / `rag`) with lengths, compression ratios, query–answer token Jaccard, and **context utilization** (token overlap proxy); plus **aggregate** means and explicit **definitions**.
 
 Results: **`outputs/evaluation.json`** (path overridable in config).
@@ -116,7 +116,7 @@ Invoke-RestMethod http://127.0.0.1:8000/summarize -Method Post -ContentType "app
 ## 7. Performance
 
 - **Batch embedding** via `SentenceTransformer.encode` with configurable `batch_size` / `encode_batch_size`.  
-- **Disk cache** of corpus embeddings only. Online query vectors remain in memory. Corpus vectors are stored under `outputs/cache/emb/`, keyed by SHA-256 of UTF-8 text.
+- The disk cache stores corpus vectors by text, encoder identity and normalization mode. Query vectors stay in memory.
 - **FAISS `IndexFlatIP`** on normalized vectors: exact search; complexity scales linearly with corpus size.  
 - **`/metrics`** exposes **rolling averages** of RAG phase latencies and **approximate QPS** (`rag_requests / uptime`) for a single process; multi-worker deployments should aggregate externally.
 
@@ -139,7 +139,7 @@ Invoke-RestMethod http://127.0.0.1:8000/summarize -Method Post -ContentType "app
 - **No** auth, rate limiting, or multi-tenant isolation on the API.  
 - **No** streaming responses or async generation in the API layer.  
 - **English-centric** defaults; multilingual behavior not evaluated.  
-- **Seq2seq** context limits; long retrieved context is **truncated** by tokenizer limits and a character budget in `RAGPipeline`.  
+- Long records continue in additional chunks. Generation fits ranked excerpts into 3,000 context characters and the generator token budget, reserving room for the question.
 - **Single-process metrics** (`/metrics`) are **not** consistent across multiple Uvicorn workers without external aggregation.
 
 ---

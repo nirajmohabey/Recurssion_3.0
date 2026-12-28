@@ -26,21 +26,25 @@ def preprocess_records(
     sentence_split: bool = False,
     max_chunk_chars: int | None = 2000,
 ) -> list[dict[str, Any]]:
+    if max_chunk_chars is not None and max_chunk_chars < 1:
+        raise ValueError("max_chunk_chars must be positive or null")
     out: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for i, row in enumerate(records):
         text = clean_text(row["text"])
-        if max_chunk_chars and len(text) > max_chunk_chars:
-            text = text[:max_chunk_chars]
-        if sentence_split:
-            sents = split_sentences(text)
-            for j, s in enumerate(sents):
-                chunk = dict(row)
-                chunk["text"] = s
-                chunk["chunk_id"] = f"{i}-{j}"
-                out.append(chunk)
-        else:
-            chunk = dict(row)
-            chunk["text"] = text
-            chunk["chunk_id"] = str(row.get("chunk_id", i))
-            out.append(chunk)
+        base = str(row.get("chunk_id", i))
+        parts = split_sentences(text) if sentence_split else [text]
+        j = 0
+        for part in parts:
+            size = max_chunk_chars or len(part)
+            for offset in range(0, len(part), size):
+                excerpt = part[offset:offset + size].strip()
+                if not excerpt:
+                    continue
+                cid = f"{base}-{j}" if sentence_split or j else base
+                if cid in seen:
+                    raise ValueError(f"Duplicate chunk ID: {cid}")
+                seen.add(cid)
+                out.append({**row, "text": excerpt, "chunk_id": cid})
+                j += 1
     return out

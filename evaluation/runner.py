@@ -27,7 +27,9 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
     stack = build_stack(cfg, show_index_progress=False)
     rag = stack["rag"]
     retriever_top_k = int(cfg.get("retrieval", {}).get("top_k", 5))
-    k_candidates = sorted({1, 3, 5, retriever_top_k})
+    if retriever_top_k < 1:
+        raise ValueError("retrieval.top_k must be positive")
+    k_candidates = sorted(k for k in {1, 3, 5, retriever_top_k} if k <= retriever_top_k)
 
     rows_out: list[dict[str, Any]] = []
     recall_sums: dict[int, float] = {k: 0.0 for k in k_candidates}
@@ -49,15 +51,17 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
 
         rouge_no = rouge_l_f1(no_ctx, ref)
         rouge_rag = rouge_l_f1(rag_res.answer, ref)
-        retr_sim = retrieval_mean_score(rag_res.scores)
+        retr_sim = retrieval_mean_score([hit.score for hit in rag_res.retrieved_hits])
 
         gold_raw = item.get("relevant_chunk_ids")
         if gold_raw is not None:
+            if not isinstance(gold_raw, list):
+                raise ValueError("relevant_chunk_ids must be a list")
             relevant = {str(x) for x in gold_raw}
         else:
             relevant = set()
 
-        retrieved_ids = list(rag_res.chunk_ids)
+        retrieved_ids = [hit.chunk_id for hit in rag_res.retrieved_hits]
         recall_row: dict[str, float] = {}
         mrr_val = 0.0
         if relevant:
@@ -86,6 +90,7 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
                 "reference_answer": ref,
                 "no_context_answer": no_ctx,
                 "rag_answer": rag_res.answer,
+                "completed_from_excerpt": rag_res.completed_from_excerpt,
                 "rougeL_f1_no_context": rouge_no,
                 "rougeL_f1_rag": rouge_rag,
                 "retrieval_mean_score": retr_sim,
@@ -93,6 +98,7 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
                 "mean_reciprocal_rank": mrr_val,
                 "answer_analysis": analysis,
                 "context_utilization_score": cu,
+                "retrieved_chunk_ids": retrieved_ids,
                 "citations": [
                     {"chunk_id": cid, "score": sc}
                     for cid, sc in zip(rag_res.chunk_ids, rag_res.scores)

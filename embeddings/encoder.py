@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from importlib.metadata import version
 from pathlib import Path
 from threading import Lock
 from typing import Sequence
@@ -22,8 +24,10 @@ class EmbeddingEncoder:
         cache_dir: Path | str | None = None,
         enable_cache: bool = True,
         batch_size: int = 32,
+        revision: str | None = None,
     ) -> None:
         self.model_name = model_name
+        self.revision = revision
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.enable_cache = enable_cache and self.cache_dir is not None
         self.batch_size = batch_size
@@ -33,7 +37,8 @@ class EmbeddingEncoder:
     def _get_model(self) -> SentenceTransformer:
         with self._load_lock:
             if self._model is None:
-                self._model = SentenceTransformer(self.model_name)
+                options = {"revision": self.revision} if self.revision else {}
+                self._model = SentenceTransformer(self.model_name, **options)
             return self._model
 
     def load(self) -> None:
@@ -48,6 +53,18 @@ class EmbeddingEncoder:
         return np.asarray(self._get_model().encode(
             [query], convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False,
         ), dtype=np.float32)
+
+    def identity(self) -> dict:
+        model = self._get_model()
+        first = next(iter(model.children()), None) if hasattr(model, "children") else None
+        config = getattr(getattr(first, "auto_model", None), "config", None)
+        resolved = getattr(config, "_commit_hash", None)
+        return {
+            "model": self.model_name, "revision": self.revision,
+            "commit": resolved if isinstance(resolved, str) else None,
+            "dimension": model.get_sentence_embedding_dimension(),
+            "implementation": version("sentence-transformers"),
+        }
 
     def _cache_path(self, h: str) -> Path:
         assert self.cache_dir is not None
@@ -68,19 +85,24 @@ class EmbeddingEncoder:
 
         model = self._get_model()
         dim = model.get_sentence_embedding_dimension()
+        namespace = json.dumps([self.identity(), normalize], sort_keys=True)
         out = np.zeros((len(texts_list), dim), dtype=np.float32)
         pending_idx: list[int] = []
         pending_texts: list[str] = []
 
         for i, t in enumerate(texts_list):
-            h = _text_hash(t)
+            h = _text_hash(namespace + t)
             hit = False
             if self.enable_cache and self.cache_dir is not None:
                 cp = self._cache_path(h)
                 if cp.is_file():
-                    vec = np.load(cp)
-                    out[i] = vec.astype(np.float32)
-                    hit = True
+                    try:
+                        vec = np.load(cp, allow_pickle=False)
+                        if vec.shape == (dim,) and vec.dtype == np.float32 and np.isfinite(vec).all():
+                            out[i] = vec
+                            hit = True
+                    except (EOFError, OSError, ValueError):
+                        pass  # A partial or invalid cache entry is a miss.
             if not hit:
                 pending_idx.append(i)
                 pending_texts.append(t)
@@ -96,13 +118,9 @@ class EmbeddingEncoder:
             encoded = np.asarray(encoded, dtype=np.float32)
             for j, row_idx in enumerate(pending_idx):
                 vec = encoded[j]
-                if not normalize:
-                    n = np.linalg.norm(vec)
-                    if n > 0:
-                        vec = vec / n
                 out[row_idx] = vec
                 if self.enable_cache and self.cache_dir is not None:
-                    h = _text_hash(pending_texts[j])
+                    h = _text_hash(namespace + pending_texts[j])
                     np.save(self._cache_path(h), vec.astype(np.float32))
 
         if normalize:
