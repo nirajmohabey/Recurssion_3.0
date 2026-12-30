@@ -13,7 +13,7 @@ Teams need a **reproducible baseline** for: (1) semantic search over a document 
 | Layer | Role |
 |--------|------|
 | `configs/` | `default.yaml` + loader that resolves all paths relative to the project root |
-| `pipeline/` | Corpus I/O (`data_loader.py`), cleaning/chunking (`preprocess.py`), FAISS build/persist (`indexing.py`), stack wiring (`stack.py`) |
+| `pipeline/` | Corpus I/O (`data_loader.py`), cleaning/chunking (`preprocess.py`). Passages longer than the encoder reads are split at word borders, FAISS build/persist (`indexing.py`), stack wiring (`stack.py`) |
 | `embeddings/` | `SentenceTransformer` batch encoding, L2-normalized vectors, optional disk cache under `outputs/cache/emb/` |
 | `retrieval/` | `FaissVectorStore` (`IndexFlatIP`), `RetrievalService` (timed query → top-k hits) |
 | `generation/` | `Summarizer` (seq2seq), `RAGPipeline` (instrumented retrieve → prompt → generate) |
@@ -36,7 +36,7 @@ The `/rag` response lists only excerpts actually included in the prompt. Use `/s
 
 ## 5. Evaluation
 
-`evaluation/runner.py` loads `data/eval_sample.json`. Each item should include:
+`evaluation/runner.py` loads `data/eval_sample.json`: 30 questions, each labeled with the passages that answer it, over a bundled corpus of 40 passages about search and language models. Several passages cover neighboring topics, so a search can return the wrong one. If the language model fails, the run stops instead of scoring the failure. Each item should include:
 
 - `query`, `reference_answer`  
 - Optional `relevant_chunk_ids`: list of `chunk_id` strings that are **relevant** for that query (for **recall@k** and **MRR**).
@@ -46,7 +46,7 @@ The runner:
 - Generates **no-context** and **RAG** answers.  
 - Computes **ROUGE-L F1** vs the reference for both.  
 - Aggregates **mean inner-product score** over retrieved hits.  
-- Reports recall at 1, 3, 5 and the configured search depth up to that depth. Each query’s recall is the fraction of distinct relevant IDs retrieved. MRR uses the first relevant rank.
+- Reports recall at 1, 3, 5 and the configured search depth up to that depth. A depth that returns the whole corpus is left out, because its recall is always 100%. Each query’s recall is the fraction of distinct relevant IDs retrieved. MRR uses the first relevant rank.
 - Writes **`answer_analysis`**: per-item paths (`no_context` / `rag`) with lengths, compression ratios, query–answer token Jaccard, and **context utilization** (token overlap proxy); plus **aggregate** means and explicit **definitions**.
 
 Results: **`outputs/evaluation.json`** (path overridable in config).

@@ -38,6 +38,11 @@ class RetrievalService:
         self._top_k = top_k
 
     @property
+    def size(self) -> int:
+        """Number of passages that can be returned."""
+        return len(self._texts)
+
+    @property
     def top_k(self) -> int:
         return self._top_k
 

@@ -48,6 +48,28 @@ class EmbeddingEncoder:
         model = self._get_model()
         return len(model.tokenizer.encode(text, truncation=False)) <= min(model.max_seq_length, 256)
 
+    def split_to_fit(self, text: str) -> list[str]:
+        """Split text at word borders into parts the model reads completely.
+
+        The model drops everything after its limit without a warning, so the end of a longer
+        passage could never be found.
+        """
+        if self.accepts_query(text):
+            return [text]
+        parts: list[str] = []
+        words = text.split(" ")
+        while words:
+            low, high = 1, len(words)  # Always take one word, even an overlong one.
+            while low < high:
+                middle = (low + high + 1) // 2
+                if self.accepts_query(" ".join(words[:middle])):
+                    low = middle
+                else:
+                    high = middle - 1
+            parts.append(" ".join(words[:low]))
+            words = words[low:]
+        return parts
+
     def encode_query(self, query: str) -> np.ndarray:
         """Only corpus ingestion uses the persistent cache or hashes text."""
         return np.asarray(self._get_model().encode(

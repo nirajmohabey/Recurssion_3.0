@@ -29,7 +29,9 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
     retriever_top_k = int(cfg.get("retrieval", {}).get("top_k", 5))
     if retriever_top_k < 1:
         raise ValueError("retrieval.top_k must be positive")
-    k_candidates = sorted(k for k in {1, 3, 5, retriever_top_k} if k <= retriever_top_k)
+    # A search that returns every passage always has full recall, so that depth measures nothing.
+    corpus_size = stack["retriever"].size
+    k_candidates = sorted(k for k in {1, 3, 5, retriever_top_k} if k <= retriever_top_k and k < corpus_size)
 
     rows_out: list[dict[str, Any]] = []
     recall_sums: dict[int, float] = {k: 0.0 for k in k_candidates}
@@ -119,6 +121,7 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
     retrieval_quality: dict[str, Any] = {
         "requires_gold_relevant_chunk_ids": True,
         "n_queries_with_gold": gold_queries,
+        "n_passages": corpus_size,
         "k_values_evaluated": k_candidates,
         "mean_recall_at_k": {
             str(kk): (recall_sums[kk] / gold_queries if gold_queries else None) for kk in k_candidates
@@ -127,7 +130,7 @@ def run_evaluation(config_path: str | Path | None = None) -> dict[str, Any]:
         "note": (
             "recall@k and MRR require each eval item to include "
             "`relevant_chunk_ids` matching corpus `chunk_id` values; "
-            "otherwise means are null."
+            "otherwise means are null. Depths that cover the whole corpus are left out."
         ),
     }
 

@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from typing import Any
+import logging
 import re
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from api.limits import BoundedBody, InferenceBudget, require_corpus
 from pydantic import BaseModel, Field, field_validator
 
 from api.telemetry import metrics_snapshot, record_rag_timings
 from configs.loader import load_config
 from generation.rag_pipeline import RAGPipeline, RAGResult
-from generation.summarizer import Summarizer
+from generation.summarizer import GenerationError, Summarizer
 from pipeline.stack import build_stack
 from retrieval.service import RetrievalService
+
+
+logger = logging.getLogger(__name__)
 
 
 class RuntimeState:
@@ -63,6 +68,12 @@ app = FastAPI(
 
 
 app.add_middleware(BoundedBody)
+
+
+@app.exception_handler(GenerationError)
+async def generation_failed(request: Request, error: GenerationError) -> JSONResponse:
+    logger.error("Generation failed", exc_info=error)
+    return JSONResponse({"detail": "The answer could not be generated. Please retry."}, 503)
 
 
 def _bounded(value: str, byte_limit: int, token_limit: int) -> str:

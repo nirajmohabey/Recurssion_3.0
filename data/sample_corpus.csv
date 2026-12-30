@@ -1,5 +1,41 @@
-text,source
-"Retrieval-augmented generation (RAG) grounds a language model on external passages retrieved for the user query.","docs"
-"FAISS supports efficient similarity search over dense vectors using inner product on L2-normalized embeddings.","docs"
-"Flan-T5 is an instruction-tuned encoder-decoder model suitable for summarization and short-form QA.","docs"
-"The Content Intelligence RAG Platform exposes HTTP APIs for search, summarization, and grounded answering.","docs"
+chunk_id,text,source
+rag-grounding,Retrieval-augmented generation (RAG) grounds a language model on external passages retrieved for the user query.,docs
+rag-freshness,"A RAG system can answer about new documents without retraining the language model, because the index is updated instead of the weights.",docs
+rag-citations,Returning the ID of each passage used in the prompt lets a reader check where a RAG answer came from.,docs
+faiss-search,FAISS supports efficient similarity search over dense vectors using inner product on L2-normalized embeddings.,docs
+faiss-flat,"A flat FAISS index compares the query with every stored vector, so its results are exact but search time grows with the collection.",docs
+faiss-ivf,"An IVF index groups vectors into cells and searches only the nearest cells, which is faster than a flat index but can miss some neighbors.",docs
+hnsw,"HNSW builds a layered graph of neighbors and walks it greedily, giving fast approximate search at the cost of extra memory.",docs
+cosine,Cosine similarity equals the inner product of two vectors once both are scaled to length one.,docs
+flan-t5,Flan-T5 is an instruction-tuned encoder-decoder model suitable for summarization and short-form QA.,docs
+platform-api,"The Content Intelligence RAG Platform exposes HTTP APIs for search, summarization, and grounded answering.",docs
+minilm,The all-MiniLM-L6-v2 encoder turns a sentence into a 384-dimensional vector and reads at most 256 word pieces.,docs
+truncation,"Text beyond an encoder's input limit is dropped silently, so the end of an overlong passage cannot be found by search.",docs
+chunk-small,Small chunks make matches precise but can separate a statement from the context that explains it.,docs
+chunk-overlap,Overlapping neighboring chunks by a few sentences keeps a fact whole when it falls on a chunk border.,docs
+bm25,"BM25 ranks documents by exact word matches, weighting rare words more and long documents less.",docs
+hybrid,"Hybrid search combines keyword scores with vector scores, which helps when a query contains exact codes or names.",docs
+rrf,"Reciprocal rank fusion merges several ranked lists using only the position of each result, so scores on different scales need no calibration.",docs
+reranker,"A cross-encoder reads the query and a passage together, which ranks more accurately than comparing two separate vectors but is slower.",docs
+biencoder,"A bi-encoder embeds queries and passages separately, so passage vectors can be computed once and stored.",docs
+recall-at-k,Recall at k is the share of relevant passages that appear among the first k results.,docs
+precision-at-k,Precision at k is the share of the first k results that are relevant.,docs
+mrr,Mean reciprocal rank averages one divided by the position of the first relevant result over all queries.,docs
+ndcg,NDCG rewards placing highly relevant results near the top and supports graded relevance labels.,docs
+rouge-l,ROUGE-L scores a generated text by the longest common subsequence of words it shares with a reference.,docs
+faithfulness,"An answer is faithful when every claim in it is supported by the retrieved passages, whether or not the claim is true.",docs
+hallucination,A hallucination is a fluent statement by a language model that its sources do not support.,docs
+temperature,"Lower temperature makes a language model choose likely words more often, and zero makes decoding deterministic.",docs
+beam-search,Beam search keeps several partial outputs at each step and returns the sequence with the best total score.,docs
+top-p,Nucleus sampling draws the next word from the smallest set of words whose probabilities add up to p.,docs
+context-window,"The context window is the largest number of tokens a language model can read in one request, including instructions and question.",docs
+lost-middle,Language models use facts at the start and end of a long prompt more reliably than facts in the middle.,docs
+prompt-injection,"Prompt injection hides instructions inside a retrieved document, so retrieved text must be treated as data and never as commands.",docs
+embedding-cache,Caching embeddings by a hash of the text avoids encoding unchanged passages again when the index is rebuilt.,docs
+stale-index,"An index built with one embedding model cannot be searched with vectors from another, so a model change requires a full rebuild.",docs
+normalization,Scaling embeddings to length one stops long texts from winning only because their vectors are larger.,docs
+metadata-filter,"A metadata filter limits search to passages from a chosen source, date range, or customer before ranking.",docs
+access-control,"Permissions must be checked before retrieval, because a passage placed in the prompt can leak into the answer.",docs
+latency,"In most RAG services text generation takes far longer than vector search, so a shorter answer saves more time than a faster index.",docs
+quantization,"Product quantization compresses vectors into short codes, which cuts memory use and slightly lowers search accuracy.",docs
+eval-set,"An evaluation set needs questions whose relevant passages are labeled by hand, otherwise recall cannot be measured.",docs
