@@ -13,7 +13,7 @@ from api import main
 from embeddings.encoder import EmbeddingEncoder
 from generation.deadline import stop_requested
 from generation.rag_pipeline import RAGPipeline
-from generation.summarizer import Summarizer
+from generation.summarizer import GenerationError, Summarizer
 from retrieval.service import RetrievalService
 
 
@@ -85,6 +85,27 @@ def test_input_budgets(local):
         assert client.post("/search", json={"query": query}, headers={"Authorization": "Bearer " + "a" * 32}).status_code == 422
     generator.summarize.assert_not_called()
     model.encode.assert_not_called()
+
+
+def test_model_failure_is_an_error_and_not_an_answer(local):
+    client, _, generator = local
+    generator.generate_from_prompt.side_effect = GenerationError("out of memory")
+    generator.summarize.side_effect = GenerationError("out of memory")
+    headers = {"Authorization": "Bearer " + "a" * 32}
+    for route, body in [("/rag", {"query": "question"}), ("/summarize", {"text": "hello"})]:
+        response = client.post(route, json=body, headers=headers)
+        assert response.status_code == 503 and "memory" not in response.text
+
+
+def test_generation_errors_are_raised():
+    summarizer = Summarizer("local")
+    summarizer._generate = Mock(side_effect=RuntimeError("bad"))
+    for call in (summarizer.summarize, summarizer.generate_from_prompt):
+        with pytest.raises(GenerationError):
+            call("text")
+    summarizer._generate = Mock(side_effect=TimeoutError)
+    with pytest.raises(TimeoutError):
+        summarizer.summarize("text")
 
 
 def test_deadline_signals_worker_and_retains_capacity(local):

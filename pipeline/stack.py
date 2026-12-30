@@ -18,14 +18,6 @@ from .preprocess import preprocess_records
 def build_stack(cfg: dict[str, Any], *, show_index_progress: bool = False) -> dict[str, Any]:
     data_path = cfg["data"]["input_path_resolved"]
     records = load_corpus(data_path)
-    pp = cfg.get("preprocess") or {}
-    records = preprocess_records(
-        records,
-        sentence_split=pp.get("sentence_split", False),
-        max_chunk_chars=pp.get("max_chunk_chars", 2000),
-    )
-    texts, ids = records_to_chunks(records)
-
     emb = cfg["embedding"]
     perf = cfg.get("performance") or {}
     encoder = EmbeddingEncoder(
@@ -35,6 +27,15 @@ def build_stack(cfg: dict[str, Any], *, show_index_progress: bool = False) -> di
         enable_cache=perf.get("enable_cache", True),
         batch_size=perf.get("encode_batch_size", emb.get("batch_size", 32)),
     )
+
+    pp = cfg.get("preprocess") or {}
+    records = preprocess_records(
+        records,
+        sentence_split=pp.get("sentence_split", False),
+        max_chunk_chars=pp.get("max_chunk_chars", 2000),
+        split_to_fit=encoder.split_to_fit,
+    )
+    texts, ids = records_to_chunks(records)
 
     ret = cfg["retrieval"]
     index_path = Path(ret["faiss_index_path_resolved"])

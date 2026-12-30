@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -8,6 +9,7 @@ from configs.loader import load_config
 from embeddings.encoder import EmbeddingEncoder
 from evaluation.runner import run_evaluation
 from generation.rag_pipeline import RAGResult
+from generation.summarizer import GenerationError
 from pipeline.preprocess import preprocess_records
 from pipeline.stack import build_stack
 from retrieval.service import RetrievalHit
@@ -18,6 +20,8 @@ class LocalModel:
 
     def __init__(self, name, revision=None):
         self.name, self.revision = name, revision
+        self.max_seq_length = 256
+        self.tokenizer = SimpleNamespace(encode=lambda text, truncation: ["<s>", *text.split(), "</s>"])
 
     def get_sentence_embedding_dimension(self):
         return 2
@@ -111,7 +115,8 @@ def test_metrics_score_full_ranking_and_credit_prompt_only(config, tmp_path, mon
         [RetrievalHit("a", "included", 0.8), RetrievalHit("b", "omitted", 0.6)],
     )
     monkeypatch.setattr("evaluation.runner.load_config", lambda _: config)
-    monkeypatch.setattr("evaluation.runner.build_stack", lambda *a, **kw: {"rag": rag})
+    monkeypatch.setattr("evaluation.runner.build_stack", lambda *a, **kw: {"rag": rag, "retriever": retriever})
+    retriever = SimpleNamespace(size=9)
     result = run_evaluation()
     item = result["items"][0]
     assert item["retrieved_chunk_ids"] == ["a", "b"]
@@ -119,3 +124,32 @@ def test_metrics_score_full_ranking_and_credit_prompt_only(config, tmp_path, mon
     assert item["retrieval_mean_score"] == pytest.approx(0.7)
     assert result["retrieval_quality"]["mean_recall_at_k"] == {"1": 0, "2": 1}
     assert item["mean_reciprocal_rank"] == 0.5
+    # Two of two passages is always full recall.
+    retriever.size = 2
+    assert run_evaluation()["retrieval_quality"]["mean_recall_at_k"] == {"1": 0}
+    # A broken model stops the run instead of being scored.
+    rag.run.side_effect = GenerationError("no model")
+    with pytest.raises(GenerationError):
+        run_evaluation()
+
+
+def test_every_word_of_a_long_passage_is_searchable(config, tmp_path):
+    words = [f"w{i}" for i in range(600)]
+    rows = [{"chunk_id": "long", "text": " ".join(words[:599] + ["apple"])}, {"chunk_id": "short", "text": "berry"}]
+    (tmp_path / "corpus.json").write_text(json.dumps(rows))
+    config["preprocess"]["max_chunk_chars"] = None
+    retriever = build_stack(config)["retriever"]
+    chunks = LocalModel.calls[0][2]
+    assert [len(c.split()) for c in chunks] == [254, 254, 92, 1]
+    assert " ".join(chunks[:3]) == rows[0]["text"]
+    assert retriever.retrieve_top_k("apple", k=1)[0].chunk_id == "long-2"
+
+
+def test_bundled_questions_point_at_bundled_passages():
+    from pipeline.data_loader import load_corpus
+
+    cfg = load_config()
+    ids = {row["chunk_id"] for row in load_corpus(cfg["data"]["input_path_resolved"])}
+    questions = json.loads(open(cfg["evaluation"]["eval_data_path_resolved"], encoding="utf-8").read())
+    assert len(questions) >= 30 and len(ids) >= 5 * cfg["retrieval"]["top_k"]
+    assert all(set(q["relevant_chunk_ids"]) <= ids and q["relevant_chunk_ids"] for q in questions)

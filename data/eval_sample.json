@@ -2,11 +2,212 @@
   {
     "query": "What is RAG used for?",
     "reference_answer": "RAG grounds a language model on external passages retrieved for the user query.",
-    "relevant_chunk_ids": ["0"]
+    "relevant_chunk_ids": [
+      "rag-grounding"
+    ]
   },
   {
     "query": "What is FAISS used for?",
     "reference_answer": "FAISS supports efficient similarity search over dense vectors.",
-    "relevant_chunk_ids": ["1"]
+    "relevant_chunk_ids": [
+      "faiss-search"
+    ]
+  },
+  {
+    "query": "Do I have to retrain the model when documents change?",
+    "reference_answer": "No. The index is updated instead of the weights.",
+    "relevant_chunk_ids": [
+      "rag-freshness"
+    ]
+  },
+  {
+    "query": "How can a user verify the source of an answer?",
+    "reference_answer": "The ID of each passage used in the prompt is returned.",
+    "relevant_chunk_ids": [
+      "rag-citations"
+    ]
+  },
+  {
+    "query": "Which index gives exact results?",
+    "reference_answer": "A flat FAISS index compares the query with every stored vector, so its results are exact.",
+    "relevant_chunk_ids": [
+      "faiss-flat"
+    ]
+  },
+  {
+    "query": "Which approximate index is based on a graph?",
+    "reference_answer": "HNSW builds a layered graph of neighbors.",
+    "relevant_chunk_ids": [
+      "hnsw"
+    ]
+  },
+  {
+    "query": "Why can an index with cells miss a close match?",
+    "reference_answer": "An IVF index searches only the nearest cells.",
+    "relevant_chunk_ids": [
+      "faiss-ivf"
+    ]
+  },
+  {
+    "query": "When is inner product the same as cosine similarity?",
+    "reference_answer": "When both vectors are scaled to length one.",
+    "relevant_chunk_ids": [
+      "cosine"
+    ]
+  },
+  {
+    "query": "Which model writes the summaries?",
+    "reference_answer": "Flan-T5 is an instruction-tuned encoder-decoder model suitable for summarization.",
+    "relevant_chunk_ids": [
+      "flan-t5"
+    ]
+  },
+  {
+    "query": "What does this system offer over HTTP?",
+    "reference_answer": "It exposes HTTP APIs for search, summarization, and grounded answering.",
+    "relevant_chunk_ids": [
+      "platform-api"
+    ]
+  },
+  {
+    "query": "How many dimensions do the sentence vectors have?",
+    "reference_answer": "The all-MiniLM-L6-v2 encoder produces 384-dimensional vectors.",
+    "relevant_chunk_ids": [
+      "minilm"
+    ]
+  },
+  {
+    "query": "What happens to the end of a passage that is too long for the encoder?",
+    "reference_answer": "Text beyond the input limit is dropped silently and cannot be found by search.",
+    "relevant_chunk_ids": [
+      "truncation"
+    ]
+  },
+  {
+    "query": "How do I stop a fact from being cut in half between chunks?",
+    "reference_answer": "Overlap neighboring chunks by a few sentences.",
+    "relevant_chunk_ids": [
+      "chunk-overlap"
+    ]
+  },
+  {
+    "query": "What is the drawback of very short chunks?",
+    "reference_answer": "They can separate a statement from the context that explains it.",
+    "relevant_chunk_ids": [
+      "chunk-small"
+    ]
+  },
+  {
+    "query": "Which ranking method relies on exact words?",
+    "reference_answer": "BM25 ranks documents by exact word matches.",
+    "relevant_chunk_ids": [
+      "bm25"
+    ]
+  },
+  {
+    "query": "What helps when people search for product codes?",
+    "reference_answer": "Hybrid search combines keyword scores with vector scores.",
+    "relevant_chunk_ids": [
+      "hybrid"
+    ]
+  },
+  {
+    "query": "How can I merge two result lists whose scores are not comparable?",
+    "reference_answer": "Reciprocal rank fusion uses only the position of each result.",
+    "relevant_chunk_ids": [
+      "rrf"
+    ]
+  },
+  {
+    "query": "Which model reads the question and passage at the same time?",
+    "reference_answer": "A cross-encoder reads the query and a passage together.",
+    "relevant_chunk_ids": [
+      "reranker"
+    ]
+  },
+  {
+    "query": "Why can passage vectors be prepared in advance?",
+    "reference_answer": "A bi-encoder embeds queries and passages separately.",
+    "relevant_chunk_ids": [
+      "biencoder"
+    ]
+  },
+  {
+    "query": "Which metric looks only at the first correct result?",
+    "reference_answer": "Mean reciprocal rank uses the position of the first relevant result.",
+    "relevant_chunk_ids": [
+      "mrr"
+    ]
+  },
+  {
+    "query": "Which metric accepts several levels of relevance?",
+    "reference_answer": "NDCG supports graded relevance labels.",
+    "relevant_chunk_ids": [
+      "ndcg"
+    ]
+  },
+  {
+    "query": "How is overlap with a reference summary scored?",
+    "reference_answer": "ROUGE-L uses the longest common subsequence of words.",
+    "relevant_chunk_ids": [
+      "rouge-l"
+    ]
+  },
+  {
+    "query": "What do we call a confident claim without support in the sources?",
+    "reference_answer": "A hallucination.",
+    "relevant_chunk_ids": [
+      "hallucination"
+    ]
+  },
+  {
+    "query": "How do I make the output the same on every run?",
+    "reference_answer": "A temperature of zero makes decoding deterministic.",
+    "relevant_chunk_ids": [
+      "temperature"
+    ]
+  },
+  {
+    "query": "What limits how much text fits in one request?",
+    "reference_answer": "The context window is the largest number of tokens a language model can read in one request.",
+    "relevant_chunk_ids": [
+      "context-window"
+    ]
+  },
+  {
+    "query": "Where in a long prompt should the key fact go?",
+    "reference_answer": "At the start or the end, because facts in the middle are used less reliably.",
+    "relevant_chunk_ids": [
+      "lost-middle"
+    ]
+  },
+  {
+    "query": "How could a malicious document take over the assistant?",
+    "reference_answer": "Prompt injection hides instructions inside a retrieved document.",
+    "relevant_chunk_ids": [
+      "prompt-injection"
+    ]
+  },
+  {
+    "query": "Can I switch embedding models and keep the old index?",
+    "reference_answer": "No. A model change requires a full rebuild.",
+    "relevant_chunk_ids": [
+      "stale-index"
+    ]
+  },
+  {
+    "query": "How do I keep one customer from seeing the files of another?",
+    "reference_answer": "Check permissions before retrieval, and limit the search to that customer.",
+    "relevant_chunk_ids": [
+      "access-control",
+      "metadata-filter"
+    ]
+  },
+  {
+    "query": "Where should I start if answers are slow?",
+    "reference_answer": "Text generation takes far longer than vector search, so shorten the answer.",
+    "relevant_chunk_ids": [
+      "latency"
+    ]
   }
 ]

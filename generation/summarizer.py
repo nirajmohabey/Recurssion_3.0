@@ -10,6 +10,10 @@ from generation.deadline import check_cancelled, stop_requested
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
 
+class GenerationError(RuntimeError):
+    """The model could not produce text. Never show this as an answer or score it as one."""
+
+
 class Summarizer:
     def __init__(
         self,
@@ -70,21 +74,18 @@ class Summarizer:
         t = text.strip()
         if not t:
             return ""
-        try:
-            out = self._generate(f"summarize: {t}").strip()
-        except Exception:
-            return t[:512] + ("…" if len(t) > 512 else "")
-        if not out:
-            return t[:512] + ("…" if len(t) > 512 else "")
-        return out
+        return self._attempt(f"summarize: {t}")
 
     def generate_from_prompt(self, prompt: str) -> str:
         p = prompt.strip()
         if not p:
             return ""
+        return self._attempt(p)
+
+    def _attempt(self, prompt: str) -> str:
         try:
-            return self._generate(p)
-        except Exception:
-            return (
-                "Generation could not be completed. Try a shorter question or context, or retry."
-            )
+            return self._generate(prompt).strip()
+        except TimeoutError:
+            raise  # The caller cancelled this request.
+        except Exception as error:
+            raise GenerationError("The language model could not complete the request") from error
